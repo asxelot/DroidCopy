@@ -82,9 +82,47 @@ public final class Adb: @unchecked Sendable {
     /// Nothing here blocks a thread while adb runs: output arrives through readability handlers
     /// and the end through the termination handler. (Blocking worker threads while waiting on
     /// other worker threads deadlocks once many commands run at once and the pool is used up.)
+    ///
+    /// While a copy to or from the device runs (`runCopy`), its timeout is at least `busyTimeout`.
     public func run(_ args: [String], timeout: TimeInterval? = nil,
                     onStart: (@Sendable (Process) -> Void)? = nil) async -> RunResult {
-        await Self.execute(path, args, timeout: timeout, onStart: onStart)
+        var timeout = timeout
+        if let t = timeout, args.count > 1, args[0] == "-s", isCopying(args[1]) {
+            timeout = max(t, busyTimeout)
+        }
+        return await Self.execute(path, args, timeout: timeout, onStart: onStart)
+    }
+
+    // MARK: Copies
+
+    private let copyingLock = NSLock()
+    private var copying: [String: Int] = [:]
+
+    /// Whether a push, pull or install to or from this device is running.
+    public func isCopying(_ serial: String) -> Bool {
+        copyingLock.lock(); defer { copyingLock.unlock() }
+        return copying[serial, default: 0] > 0
+    }
+
+    /// Runs `adb -s serial <args>` for a push, pull or install, which sends a lot of data.
+    ///
+    /// Other commands to the same device wait behind such a copy whenever the device is slow to
+    /// take it in: adb can't let them past it on the one connection (without the `delayed_ack`
+    /// feature, which many devices lack). While an SD card catches up on writing, that's 20
+    /// seconds and more, even for `echo`. So while one runs, the device counts as busy, and
+    /// commands to it wait up to `busyTimeout` before it counts as not responding.
+    public func runCopy(_ serial: String, _ args: [String],
+                        onStart: (@Sendable (Process) -> Void)? = nil) async -> RunResult {
+        countCopy(serial, 1)
+        let r = await run(["-s", serial] + args, onStart: onStart)
+        countCopy(serial, -1)
+        return r
+    }
+
+    private func countCopy(_ serial: String, _ change: Int) {
+        copyingLock.lock(); defer { copyingLock.unlock() }
+        let n = copying[serial, default: 0] + change
+        copying[serial] = n > 0 ? n : nil
     }
 
     /// Runs any program the way `run` runs adb.
@@ -184,6 +222,8 @@ public final class Adb: @unchecked Sendable {
     public var quickTimeout: TimeInterval = 20
     /// The same for slow questions, like the size of a big folder.
     public var slowTimeout: TimeInterval = 120
+    /// How long any question may take while a copy to or from the device runs (see `runCopy`).
+    public var busyTimeout: TimeInterval = 120
 
     public func devices() async -> [DeviceInfo] {
         Parse.devices(await run(["devices", "-l"], timeout: quickTimeout).output)

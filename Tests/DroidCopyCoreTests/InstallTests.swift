@@ -27,6 +27,19 @@ import DroidCopyTestSupport
         #expect(TransferQueue.failureSummary([good, bad])?.hasPrefix("Couldn’t install “bad.apk”.") == true)
     }
 
+    @Test func theDeviceCountsAsBusyWhileInstalling() async throws {
+        let fake = try FakeAdb()
+        defer { fake.cleanUp() }
+        let slow = try apk(fake, "slow.apk")
+        let q = TransferQueue(adb: fake.adb)
+        q.add([slow])
+        await waitUntil { slow.process != nil }
+        #expect(fake.adb.isCopying("FAKE123"))
+        q.cancel(slow)
+        await waitIdle(q)
+        #expect(!fake.adb.isCopying("FAKE123"))
+    }
+
     @Test func cancelsAnInstall() async throws {
         let fake = try FakeAdb()
         defer { fake.cleanUp() }

@@ -152,3 +152,13 @@ public func waitUntil(seconds: Double = 10, _ condition: () -> Bool) async {
         try? await Task.sleep(nanoseconds: 20_000_000)
     }
 }
+
+/// Holds the process an `onStart` hands over, so a test can stop it.
+public final class ProcessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    public init() {}
+    public func set(_ p: Process) { lock.lock(); process = p; lock.unlock() }
+    public var started: Bool { lock.lock(); defer { lock.unlock() }; return process != nil }
+    public func terminate() { lock.lock(); let p = process; lock.unlock(); p?.terminate() }
+}

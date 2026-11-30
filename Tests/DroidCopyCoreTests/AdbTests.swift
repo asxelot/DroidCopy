@@ -221,6 +221,38 @@ import DroidCopyTestSupport
         do { _ = try await fake.adb.list("FAKE123", dir) } catch { #expect(error.localizedDescription == AdbError.notRespondingMessage) }
     }
 
+    /// Over one USB (or Wi-Fi) connection, adb can't let other commands past a copy the device is
+    /// slow to take in: everything waits behind it, for 20 seconds and more while a card catches
+    /// up on writing. That device is busy, not unresponsive.
+    @Test func whileACopyRunsItsDeviceGetsLongerToAnswer() async throws {
+        let fake = try FakeAdb(push: .hang)
+        defer { fake.cleanUp() }
+        let dev = try fake.deviceDir()
+        let src = try fake.macDir().appendingPathComponent("big.bin")
+        try writeFile(src.path, "0123456789")
+        fake.adb.quickTimeout = 0.3
+        fake.adb.busyTimeout = 10
+
+        let push = ProcessBox()
+        let copy = Task { await fake.adb.runCopy("FAKE123", ["push", src.path, dev + "/big.bin"]) { push.set($0) } }
+        let deadline = Date().addingTimeInterval(10)
+        while !(fake.adb.isCopying("FAKE123") && push.started) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(fake.adb.isCopying("FAKE123"))
+
+        let slow = await fake.adb.shell("FAKE123", "sleep 1; echo late", timeout: fake.adb.quickTimeout)
+        #expect(slow.ok && slow.output == "late\n", "answers late, behind the copy")
+        let listing = try await fake.adb.list("FAKE123", dev)
+        #expect(listing.map(\.name) == ["big.bin"])
+        #expect(await fake.adb.shell("OTHER", "sleep 1", timeout: 0.3).timedOut, "other devices aren't held up")
+
+        push.terminate()
+        _ = await copy.value
+        #expect(!fake.adb.isCopying("FAKE123"))
+        #expect(await fake.adb.shell("FAKE123", "sleep 1", timeout: 0.3).timedOut, "quick again once the copy ends")
+    }
+
     @Test func copyOnTheDeviceIsCompleteOrAbsent() async throws {
         let fake = try FakeAdb()
         defer { fake.cleanUp() }

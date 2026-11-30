@@ -340,10 +340,8 @@ public final class TransferQueue: ObservableObject {
         // Copy, polling the copy's size for progress.
         let poller = Task { await self.poll(t, staging) }
         let copyStarted = Date()
-        let args = t.direction == .toDevice
-            ? ["-s", t.serial, "push", t.source, staging]
-            : ["-s", t.serial, "pull", t.source, staging]
-        let result = await adb.run(args) { process in
+        let args = t.direction == .toDevice ? ["push", t.source, staging] : ["pull", t.source, staging]
+        let result = await adb.runCopy(t.serial, args) { process in
             DispatchQueue.main.async {
                 t.process = process
                 if t.cancelRequested { process.terminate() }
@@ -390,7 +388,7 @@ public final class TransferQueue: ObservableObject {
     private func install(_ t: Transfer) async {
         let src = t.source
         t.total = await Task.detached { LocalFS.size(URL(fileURLWithPath: src)) }.value
-        let result = await adb.run(["-s", t.serial, "install", "-r", t.source]) { process in
+        let result = await adb.runCopy(t.serial, ["install", "-r", t.source]) { process in
             DispatchQueue.main.async {
                 t.process = process
                 if t.cancelRequested { process.terminate() }

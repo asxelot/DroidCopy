@@ -188,6 +188,29 @@ import DroidCopyTestSupport
         #expect(!FileManager.default.fileExists(atPath: mac.appendingPathComponent("a.bin").path))
     }
 
+    /// While a copy runs, its device answers other commands late (they wait behind the copy), so
+    /// the queue tells `Adb` the device is busy rather than letting folder listings time out.
+    @Test func theDeviceCountsAsBusyOnlyWhileACopyRuns() async throws {
+        for direction in [Transfer.Direction.toDevice, .toMac] {
+            let fake = try FakeAdb(push: .hang, pull: .hang)
+            defer { fake.cleanUp() }
+            let mac = try fake.macDir()
+            let dev = try fake.deviceDir()
+            let file = direction == .toDevice ? mac.appendingPathComponent("a.bin").path : Parse.join(dev, "a.bin")
+            try writeFile(file, "0123456789")
+            let t = direction == .toDevice ? upload(URL(fileURLWithPath: file), to: dev) : download(file, to: mac)
+
+            let q = TransferQueue(adb: fake.adb)
+            #expect(!fake.adb.isCopying(serial))
+            q.add([t])
+            await waitUntil { t.process != nil }
+            #expect(fake.adb.isCopying(serial), "\(direction)")
+            q.cancel(t)
+            await waitIdle(q)
+            #expect(!fake.adb.isCopying(serial), "\(direction)")
+        }
+    }
+
     @Test func cancellingRunningTransferStopsAdbAndRemovesPartialCopy() async throws {
         let fake = try FakeAdb(push: .hang)
         defer { fake.cleanUp() }
